@@ -1,0 +1,5 @@
+- No storage of audio
+- No diagnosis
+- Prosody ≠ internal emotion
+- Therapist judgment is primary
+- Client consent for demos
