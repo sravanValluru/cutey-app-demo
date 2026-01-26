@@ -8,5 +8,6 @@ services:
     environment:
       - HUME_API_KEY=${HUME_API_KEY}
       - HUME_SECRET_KEY=${HUME_SECRET_KEY}
+      - LOGIN_PASS=${LOGIN_PASS}
       - NODE_ENV=production
     restart: unless-stopped
