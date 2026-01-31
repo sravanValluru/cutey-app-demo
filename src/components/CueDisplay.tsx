@@ -1,146 +1,176 @@
 'use client'
 
 import type { CueType } from '@/lib/socket/types'
+import { colors } from '@/lib/theme'
 
 interface CueDisplayProps {
   cue: CueType
   isListening: boolean
   cooldownRemaining?: number
+  onToggle?: () => void
+  isConnected?: boolean
+  isPermissionGranted?: boolean | null
 }
 
 /**
- * CueDisplay - Central visual indicator for therapist cues
+ * CueDisplay - Central visual indicator with integrated mic button
+ * Displays the microphone circle with pulse rings and cue-specific colors
  */
-export function CueDisplay({ cue, isListening, cooldownRemaining = 0 }: CueDisplayProps) {
-  const cueConfig: Record<CueType, { 
-    bgColor: string
-    borderColor: string
-    textColor: string
-    glowColor: string
-    label: string
-    description: string
-    emoji: string
-  }> = {
-    GROUND: {
-      bgColor: 'bg-amber-100',
-      borderColor: 'border-amber-400',
-      textColor: 'text-amber-800',
-      glowColor: 'shadow-amber-300',
-      label: 'GROUND',
-      description: 'Consider grounding',
-      emoji: '🌱',
-    },
-    VALIDATE: {
-      bgColor: 'bg-blue-100',
-      borderColor: 'border-blue-400',
-      textColor: 'text-blue-800',
-      glowColor: 'shadow-blue-300',
-      label: 'VALIDATE',
-      description: 'Consider validation',
-      emoji: '💙',
-    },
-    REFRAME: {
-      bgColor: 'bg-emerald-100',
-      borderColor: 'border-emerald-400',
-      textColor: 'text-emerald-800',
-      glowColor: 'shadow-emerald-300',
-      label: 'REFRAME',
-      description: 'Consider reframing',
-      emoji: '🔄',
-    },
-    NEUTRAL: {
-      bgColor: 'bg-slate-100',
-      borderColor: 'border-slate-300',
-      textColor: 'text-slate-600',
-      glowColor: 'shadow-slate-200',
-      label: 'LISTENING',
-      description: 'Analyzing...',
-      emoji: '👂',
-    },
-  }
-
-  const config = cueConfig[cue]
+export function CueDisplay({ 
+  cue, 
+  isListening, 
+  cooldownRemaining = 0,
+  onToggle,
+  isConnected = true,
+  isPermissionGranted = true,
+}: CueDisplayProps) {
   const isActiveCue = cue !== 'NEUTRAL'
   const isInCooldown = cooldownRemaining > 0
+  const isDisabled = !isConnected || isPermissionGranted === false
+
+  // Determine the mic circle style based on state
+  const getMicCircleStyle = () => {
+    if (!isListening) {
+      return {
+        background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.7) 100%)',
+        boxShadow: '0 8px 40px rgba(45, 52, 54, 0.12)',
+      }
+    }
+    if (cue === 'GROUND') {
+      return {
+        background: `linear-gradient(135deg, ${colors.gold} 0%, ${colors.goldDark} 100%)`,
+        boxShadow: '0 8px 40px rgba(244, 197, 66, 0.4)',
+      }
+    }
+    if (cue === 'VALIDATE') {
+      return {
+        background: `linear-gradient(135deg, ${colors.oceanLight} 0%, ${colors.ocean} 100%)`,
+        boxShadow: '0 8px 40px rgba(74, 124, 137, 0.4)',
+      }
+    }
+    if (cue === 'REFRAME') {
+      return {
+        background: `linear-gradient(135deg, ${colors.mint} 0%, ${colors.mintDark} 100%)`,
+        boxShadow: '0 8px 40px rgba(155, 196, 188, 0.4)',
+      }
+    }
+    // Default listening state
+    return {
+      background: `linear-gradient(135deg, ${colors.sageLight} 0%, ${colors.sage} 100%)`,
+      boxShadow: '0 8px 40px rgba(139, 157, 131, 0.3)',
+    }
+  }
+
+  // Determine cue label style
+  const getCueLabelStyle = () => {
+    switch (cue) {
+      case 'GROUND':
+        return { color: '#D4A043', borderColor: colors.gold }
+      case 'VALIDATE':
+        return { color: colors.ocean, borderColor: colors.oceanLight }
+      case 'REFRAME':
+        return { color: '#6B9D93', borderColor: colors.mint }
+      default:
+        return {}
+    }
+  }
+
+  // Determine stroke color for mic icon
+  const getMicStrokeColor = () => {
+    if (isListening || isActiveCue) return colors.cream
+    return colors.charcoal
+  }
 
   return (
-    <div className="flex flex-col items-center">
-      {/* Main Indicator Circle */}
-      <div
+    <div className="flex flex-col items-center gap-8">
+      {/* Mic Container */}
+      <div 
         className={`
-          relative w-56 h-56 rounded-full
-          flex items-center justify-center
-          border-4 transition-all duration-500 ease-out
-          ${config.bgColor} ${config.borderColor}
-          ${isActiveCue ? `shadow-2xl ${config.glowColor}` : 'shadow-lg shadow-slate-200'}
-          ${!isListening ? 'opacity-50' : 'opacity-100'}
+          relative w-[200px] h-[200px] cursor-pointer
+          transition-all duration-400
+          hover:scale-105
+          ${isDisabled ? 'opacity-50 cursor-not-allowed hover:scale-100' : ''}
         `}
+        onClick={!isDisabled ? onToggle : undefined}
+        role="button"
+        aria-label={isListening ? 'Stop listening' : 'Start listening'}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if ((e.key === 'Enter' || e.key === ' ') && !isDisabled) {
+            e.preventDefault()
+            onToggle?.()
+          }
+        }}
       >
-        {/* Inner Content */}
-        <div className="flex flex-col items-center justify-center text-center px-6">
-          {/* Emoji */}
-          <span className="text-5xl mb-3">{config.emoji}</span>
-          
-          {/* Label */}
-          <span className={`text-2xl font-bold tracking-wide ${config.textColor}`}>
-            {isListening ? config.label : 'READY'}
-          </span>
-          
-          {/* Description */}
-          {isListening && (
-            <span className={`text-sm mt-2 ${config.textColor} opacity-80`}>
-              {isActiveCue ? config.description : 'Processing audio...'}
-            </span>
-          )}
-        </div>
+        {/* Pulse Rings - Only show when listening */}
+        <div className={`pulse-ring ${isListening ? 'active' : ''}`} />
+        <div className={`pulse-ring ${isListening ? 'active' : ''}`} />
+        <div className={`pulse-ring ${isListening ? 'active' : ''}`} />
 
-        {/* Pulse Ring for Active Cues */}
-        {isActiveCue && isListening && (
-          <div 
-            className={`
-              absolute inset-0 rounded-full border-4 
-              ${config.borderColor} opacity-40 animate-ping
-            `}
-            style={{ animationDuration: '2s' }}
-          />
-        )}
+        {/* Mic Circle */}
+        <div 
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[200px] h-[200px] rounded-full backdrop-blur-xl flex items-center justify-center border-2 border-white/80 transition-all duration-400"
+          style={getMicCircleStyle()}
+        >
+          {/* Microphone Icon */}
+          <svg 
+            className="w-16 h-16 transition-all duration-400"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={getMicStrokeColor()}
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="23" />
+            <line x1="8" y1="23" x2="16" y2="23" />
+          </svg>
+        </div>
       </div>
 
-      {/* Status Bar */}
-      <div className="mt-8 text-center">
-        {/* Session Status */}
-        <div className={`
-          inline-flex items-center gap-2 px-5 py-2.5 rounded-full
-          ${isListening 
-            ? isActiveCue 
-              ? `${config.bgColor} ${config.textColor}` 
-              : 'bg-green-100 text-green-700'
-            : 'bg-slate-200 text-slate-600'
-          }
-          text-sm font-semibold
-        `}>
-          <span className={`w-2.5 h-2.5 rounded-full ${
-            isListening 
-              ? isActiveCue 
-                ? 'bg-current animate-pulse' 
-                : 'bg-green-500'
-              : 'bg-slate-400'
-          }`} />
-          {isListening 
-            ? isActiveCue 
-              ? `${cue} Active`
-              : 'Session Active'
-            : 'Session Inactive'
-          }
-        </div>
-
-        {/* Cooldown Indicator */}
-        {isInCooldown && isListening && (
-          <p className="mt-3 text-sm text-slate-500">
-            Next cue in {cooldownRemaining}s
-          </p>
-        )}
+      {/* Status Text */}
+      <div 
+        className="font-spectral text-[1.75rem] font-light animate-fade-in-text"
+        style={{ color: colors.charcoal }}
+      >
+        {isListening ? 'Listening…' : 'Tap to start listening'}
       </div>
+
+      {/* Status Subtext */}
+      <div 
+        className="text-[0.95rem] font-light max-w-[320px] text-center leading-relaxed animate-fade-in-text-delay"
+        style={{ color: colors.charcoalLight }}
+      >
+        {isListening 
+          ? 'Observing vocal patterns for empathy timing'
+          : 'The companion will quietly observe and provide gentle cues when helpful'
+        }
+      </div>
+
+      {/* Cue Label - Only show when active cue */}
+      {isActiveCue && isListening && (
+        <div 
+          className="text-[1.5rem] font-medium py-3 px-8 rounded-full tracking-widest uppercase border-2 transition-all duration-400"
+          style={{
+            background: 'rgba(255, 255, 255, 0.6)',
+            backdropFilter: 'blur(10px)',
+            WebkitBackdropFilter: 'blur(10px)',
+            boxShadow: '0 2px 20px rgba(45, 52, 54, 0.06)',
+            ...getCueLabelStyle(),
+          }}
+        >
+          {cue}
+        </div>
+      )}
+
+      {/* Cooldown Indicator */}
+      {isInCooldown && isListening && (
+        <p className="text-sm" style={{ color: colors.charcoalLight }}>
+          Next cue in {cooldownRemaining}s
+        </p>
+      )}
     </div>
   )
 }

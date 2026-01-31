@@ -43,6 +43,15 @@ export default function Home() {
   // Combined error state
   const error = socketError || permissionError
 
+  // Determine background state class based on current state
+  const getBackgroundStateClass = () => {
+    if (!isActive || !isRecording) return 'bg-state-default'
+    if (currentCue === 'GROUND') return 'bg-state-ground'
+    if (currentCue === 'VALIDATE') return 'bg-state-validate'
+    if (currentCue === 'REFRAME') return 'bg-state-reframe'
+    return 'bg-state-listening'
+  }
+
   // Handle toggle listening with debounce protection
   const handleToggle = useCallback(async () => {
     // Prevent rapid toggling
@@ -87,60 +96,48 @@ export default function Home() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100">
-      {/* Header */}
-      <header className="pt-8 pb-4 text-center">
-        <h1 className="text-xl font-medium text-slate-600 tracking-wide">
-          Voice-Empathy Companion
-        </h1>
-        <p className="text-sm text-slate-400 mt-1">
-          Therapist Support Tool
-        </p>
-      </header>
-
-      {/* Main Content */}
-      <div className="flex flex-col items-center justify-center px-6 py-12">
-        {/* Cue Display - Central Visual */}
-        <div className="mb-12">
+    <main 
+      className={`
+        min-h-screen ambient-bg
+        flex items-center justify-center
+        transition-all duration-[2500ms] ease-smooth
+        ${getBackgroundStateClass()}
+      `}
+    >
+      <div className="relative z-10 w-[90%] max-w-[480px] animate-fade-in">
+        {/* Main Content */}
+        <div className="flex flex-col items-center justify-center py-12">
+          {/* Cue Display - Central Visual with integrated mic */}
           <CueDisplay
             cue={currentCue}
             isListening={isActive && isRecording}
             cooldownRemaining={cooldownRemaining}
-          />
-        </div>
-
-        {/* Microphone Button */}
-        <div className="mb-8">
-          <MicButton
-            isRecording={isActive && isRecording}
+            onToggle={handleToggle}
             isConnected={isConnected}
             isPermissionGranted={isPermissionGranted}
-            onToggle={handleToggle}
           />
+
+          {/* Stop Button - Only visible when recording */}
+          <div className="mt-8">
+            <MicButton
+              isRecording={isActive && isRecording}
+              isConnected={isConnected}
+              isPermissionGranted={isPermissionGranted}
+              onToggle={handleToggle}
+            />
+          </div>
+
+          {/* Connection Status - Subtle display */}
+          <div className="mt-6">
+            <ConnectionStatus
+              isConnected={isConnected}
+              isHumeConnected={isHumeConnected}
+              isActive={isActive}
+              error={error}
+            />
+          </div>
         </div>
-
-        {/* Status Information */}
-        <ConnectionStatus
-          isConnected={isConnected}
-          isHumeConnected={isHumeConnected}
-          isActive={isActive}
-          error={error}
-        />
-
-        {/* Instructions */}
-        {!isActive && isConnected && (
-          <p className="mt-8 text-sm text-slate-400 text-center max-w-xs">
-            Click the microphone button to start listening to the session
-          </p>
-        )}
       </div>
-
-      {/* Footer */}
-      <footer className="fixed bottom-0 left-0 right-0 py-4 text-center">
-        <p className="text-xs text-slate-300">
-          Designed for therapeutic presence
-        </p>
-      </footer>
     </main>
   )
 }

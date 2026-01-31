@@ -1,5 +1,7 @@
 'use client'
 
+import { colors } from '@/lib/theme'
+
 interface ConnectionStatusProps {
   isConnected: boolean
   isHumeConnected: boolean
@@ -9,6 +11,7 @@ interface ConnectionStatusProps {
 
 /**
  * ConnectionStatus - Shows connection and error states
+ * Styled to match the calming therapeutic design
  */
 export function ConnectionStatus({
   isConnected,
@@ -19,11 +22,17 @@ export function ConnectionStatus({
   return (
     <div className="flex flex-col items-center gap-3">
       {/* Connection Indicators */}
-      <div className="flex items-center gap-4 text-sm">
+      <div className="flex items-center gap-4 text-[0.85rem] font-light">
         {/* Server Connection */}
         <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-slate-300'}`} />
-          <span className={isConnected ? 'text-slate-600' : 'text-slate-400'}>
+          <span 
+            className="w-2 h-2 rounded-full transition-colors duration-400"
+            style={{ backgroundColor: isConnected ? colors.sage : `${colors.charcoalLight}4d` }}
+          />
+          <span 
+            className="transition-colors duration-400"
+            style={{ color: isConnected ? colors.charcoalLight : `${colors.charcoalLight}80` }}
+          >
             {isConnected ? 'Connected' : 'Connecting...'}
           </span>
         </div>
@@ -31,10 +40,16 @@ export function ConnectionStatus({
         {/* Hume.ai Connection (only show when active) */}
         {isActive && (
           <>
-            <span className="text-slate-300">|</span>
+            <span style={{ color: `${colors.charcoalLight}4d` }}>|</span>
             <div className="flex items-center gap-2">
-              <span className={`w-2 h-2 rounded-full ${isHumeConnected ? 'bg-green-500' : 'bg-amber-400'}`} />
-              <span className={isHumeConnected ? 'text-slate-600' : 'text-slate-400'}>
+              <span 
+                className="w-2 h-2 rounded-full transition-colors duration-400"
+                style={{ backgroundColor: isHumeConnected ? colors.sage : colors.amber }}
+              />
+              <span 
+                className="transition-colors duration-400"
+                style={{ color: isHumeConnected ? colors.charcoalLight : `${colors.charcoalLight}80` }}
+              >
                 {isHumeConnected ? 'Audio Analysis Active' : 'Initializing...'}
               </span>
             </div>
@@ -44,8 +59,8 @@ export function ConnectionStatus({
 
       {/* Error Message */}
       {error && (
-        <div className="mt-2 px-4 py-2 bg-red-50 border border-red-200 rounded-lg">
-          <p className="text-sm text-red-600">{error}</p>
+        <div className="mt-2 px-5 py-3 glass rounded-xl border border-red-200/50">
+          <p className="text-sm text-red-600 font-light">{error}</p>
         </div>
       )}
     </div>
