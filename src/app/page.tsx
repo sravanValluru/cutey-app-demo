@@ -32,10 +32,12 @@ export default function Home() {
   // Microphone capture
   const {
     isRecording,
+    isMuted,
     isPermissionGranted,
     permissionError,
     startRecording,
     stopRecording,
+    toggleMute,
   } = useMicrophone({
     onAudioChunk: sendAudioChunk,
   })
@@ -46,14 +48,45 @@ export default function Home() {
   // Determine background state class based on current state
   const getBackgroundStateClass = () => {
     if (!isActive || !isRecording) return 'bg-state-default'
+    // When muted, use default background (session still active but paused)
+    if (isMuted) return 'bg-state-default'
     if (currentCue === 'GROUND') return 'bg-state-ground'
     if (currentCue === 'VALIDATE') return 'bg-state-validate'
     if (currentCue === 'REFRAME') return 'bg-state-reframe'
     return 'bg-state-listening'
   }
 
-  // Handle toggle listening with debounce protection
-  const handleToggle = useCallback(async () => {
+  // Handle mic circle click - start session or toggle mute
+  const handleMicCircleClick = useCallback(async () => {
+    // Prevent rapid toggling
+    if (isTogglingRef.current) {
+      console.log('[Page] Toggle in progress, ignoring')
+      return
+    }
+    
+    if (isActive) {
+      // Session is active - toggle mute
+      console.log('[Page] Toggling mute...')
+      toggleMute()
+    } else {
+      // Session not active - start it
+      isTogglingRef.current = true
+      
+      try {
+        console.log('[Page] Starting session...')
+        setIsActive(true)
+        startListening()
+        await startRecording()
+      } finally {
+        setTimeout(() => {
+          isTogglingRef.current = false
+        }, 500)
+      }
+    }
+  }, [isActive, toggleMute, startListening, startRecording])
+
+  // Handle stop button click - fully stop the session
+  const handleStopClick = useCallback(() => {
     // Prevent rapid toggling
     if (isTogglingRef.current) {
       console.log('[Page] Toggle in progress, ignoring')
@@ -62,27 +95,15 @@ export default function Home() {
     
     isTogglingRef.current = true
     
-    try {
-      if (isActive) {
-        // Stop
-        console.log('[Page] Stopping...')
-        stopListening()
-        stopRecording()
-        setIsActive(false)
-      } else {
-        // Start
-        console.log('[Page] Starting...')
-        setIsActive(true)
-        startListening()
-        await startRecording()
-      }
-    } finally {
-      // Add a small delay before allowing next toggle
-      setTimeout(() => {
-        isTogglingRef.current = false
-      }, 500)
-    }
-  }, [isActive, startListening, stopListening, startRecording, stopRecording])
+    console.log('[Page] Stopping session...')
+    stopListening()
+    stopRecording()
+    setIsActive(false)
+    
+    setTimeout(() => {
+      isTogglingRef.current = false
+    }, 500)
+  }, [stopListening, stopRecording])
 
   // Cleanup on unmount only
   useEffect(() => {
@@ -111,8 +132,9 @@ export default function Home() {
           <CueDisplay
             cue={currentCue}
             isListening={isActive && isRecording}
+            isMuted={isMuted}
             cooldownRemaining={cooldownRemaining}
-            onToggle={handleToggle}
+            onToggle={handleMicCircleClick}
             isConnected={isConnected}
             isPermissionGranted={isPermissionGranted}
           />
@@ -123,7 +145,7 @@ export default function Home() {
               isRecording={isActive && isRecording}
               isConnected={isConnected}
               isPermissionGranted={isPermissionGranted}
-              onToggle={handleToggle}
+              onToggle={handleStopClick}
             />
           </div>
 

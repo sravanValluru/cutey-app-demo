@@ -11,10 +11,12 @@ interface UseMicrophoneOptions {
 
 interface UseMicrophoneReturn {
   isRecording: boolean
+  isMuted: boolean
   isPermissionGranted: boolean | null
   permissionError: string | null
   startRecording: () => Promise<void>
   stopRecording: () => void
+  toggleMute: () => void
 }
 
 /**
@@ -28,6 +30,7 @@ export function useMicrophone(options: UseMicrophoneOptions = {}): UseMicrophone
   } = options
 
   const [isRecording, setIsRecording] = useState(false)
+  const [isMuted, setIsMuted] = useState(false)
   const [isPermissionGranted, setIsPermissionGranted] = useState<boolean | null>(null)
   const [permissionError, setPermissionError] = useState<string | null>(null)
 
@@ -40,6 +43,17 @@ export function useMicrophone(options: UseMicrophoneOptions = {}): UseMicrophone
   const chunkIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const chunkCountRef = useRef(0)
   const actualSampleRateRef = useRef<number>(sampleRate)
+  const isMutedRef = useRef(false)
+
+  // Toggle mute - pauses audio processing without stopping the session
+  const toggleMute = useCallback(() => {
+    setIsMuted(prev => {
+      const newValue = !prev
+      isMutedRef.current = newValue
+      console.log(`[useMicrophone] ${newValue ? '🔇 Muted' : '🔊 Unmuted'}`)
+      return newValue
+    })
+  }, [])
 
   // Cleanup function
   const cleanup = useCallback(() => {
@@ -70,6 +84,12 @@ export function useMicrophone(options: UseMicrophoneOptions = {}): UseMicrophone
 
   // Process accumulated audio buffer
   const processAudioBuffer = useCallback(() => {
+    // Skip processing when muted - just discard the buffered audio
+    if (isMutedRef.current) {
+      audioBufferRef.current = []
+      return
+    }
+
     if (audioBufferRef.current.length === 0 || !onAudioChunk) {
       return
     }
@@ -205,12 +225,15 @@ export function useMicrophone(options: UseMicrophoneOptions = {}): UseMicrophone
       return
     }
 
-    // Process any remaining audio
+    // Process any remaining audio (only if not muted)
     processAudioBuffer()
 
     console.log(`[useMicrophone] 📊 Total chunks processed: ${chunkCountRef.current}`)
     
     setIsRecording(false)
+    // Reset mute state when stopping
+    setIsMuted(false)
+    isMutedRef.current = false
     cleanup()
     console.log('[useMicrophone] ✅ Recording stopped')
   }, [isRecording, processAudioBuffer, cleanup])
@@ -224,9 +247,11 @@ export function useMicrophone(options: UseMicrophoneOptions = {}): UseMicrophone
 
   return {
     isRecording,
+    isMuted,
     isPermissionGranted,
     permissionError,
     startRecording,
     stopRecording,
+    toggleMute,
   }
 }
