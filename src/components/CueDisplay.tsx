@@ -111,8 +111,8 @@ export function CueDisplay({
   // Get subtext based on current state
   const getSubtext = () => {
     if (!isListening) return 'The companion will quietly observe and provide gentle cues when helpful'
-    if (isMuted) return 'Tap to resume listening'
-    return 'Observing vocal patterns for empathy timing'
+    if (isMuted) return 'Tap mic to unmute'
+    return 'Tap mic to mute'
   }
 
   return (
