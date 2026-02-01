@@ -111,8 +111,7 @@ export function CueDisplay({
   // Get subtext based on current state
   const getSubtext = () => {
     if (!isListening) return 'The companion will quietly observe and provide gentle cues when helpful'
-    if (isMuted) return 'Tap mic to unmute'
-    return 'Tap mic to mute'
+    return 'Observing vocal patterns for empathy timing'
   }
 
   return (
@@ -166,12 +165,24 @@ export function CueDisplay({
         </div>
       </div>
 
-      {/* Status Text */}
-      <div 
-        className="font-spectral text-[1.75rem] font-light animate-fade-in-text"
-        style={{ color: colors.charcoal }}
-      >
-        {getStatusText()}
+      <div className='flex flex-col items-center gap-1'>
+        {/* Status Text */}
+        <div 
+          className="font-spectral text-[1.75rem] font-light animate-fade-in-text"
+          style={{ color: colors.charcoal }}
+        >
+          {getStatusText()}
+        </div>
+
+        {/* Mute/Unmute Hint - Only show when listening */}
+        {isListening && (
+          <div
+            className="text-[0.8rem] font-medium text-center animate-fade-in-text-delay"
+            style={{ color: colors.charcoalLight }}
+          >
+            {isMuted ? 'Tap mic to unmute' : 'Tap mic to mute'}
+          </div>
+        )}
       </div>
 
       {/* Status Subtext */}
