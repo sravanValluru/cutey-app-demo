@@ -3,6 +3,7 @@ import type { Socket as SocketIOSocket } from 'socket.io'
 
 // Cue types - immutable as per spec
 export type CueType = 'GROUND' | 'VALIDATE' | 'REFRAME' | 'NEUTRAL'
+export type ModeType = 'demo' | 'normal'
 
 // Backend → Frontend contract
 export interface CueUpdate {
@@ -20,6 +21,11 @@ export interface SessionRemainingData {
   remainingMs: number // Remaining time in milliseconds
 }
 
+// Mode switching data
+export interface ModeSetData {
+  mode: ModeType
+}
+
 // Socket event types
 export interface ServerToClientEvents {
   'cue-update': (data: CueUpdate) => void
@@ -27,6 +33,8 @@ export interface ServerToClientEvents {
   'session-started': (data: SessionStartedData) => void
   'session-remaining': (data: SessionRemainingData) => void
   'session-timeout': () => void
+  'mode-set': (data: ModeSetData) => void
+  'mode-error': (data: { message: string }) => void
   'error': (data: { message: string }) => void
 }
 
@@ -35,6 +43,7 @@ export interface ClientToServerEvents {
   'stop-listening': () => void
   'mute-session': () => void
   'unmute-session': () => void
+  'set-mode': (data: { mode: ModeType }) => void
   'audio-chunk': (data: string) => void // base64 encoded audio
 }
 

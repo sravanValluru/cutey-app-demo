@@ -109,6 +109,15 @@ VALIDATE: D ≥ 0.60 AND persistence ≥ 1s
 REFRAME:  R ≥ 0.60 AND persistence ≥ 5s AND T < 0.55 AND D < 0.45
 ```
 
+## Demo vs Normal Mode
+
+CueTy includes a live **Demo vs Normal** mode toggle for academic presentations.
+
+- **Demo mode** is the default for hosted/classroom demos and uses higher sensitivity so subtle prosody changes are visible.
+- **Normal mode** reflects conservative, real-world behavior and typically produces fewer cues.
+- Demo mode increases false positives and is **not intended for clinical use**.
+- Mode switching happens live via the UI toggle (no page reload required).
+
 ## Getting Started
 
 ### Prerequisites

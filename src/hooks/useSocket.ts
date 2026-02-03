@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { io, Socket } from 'socket.io-client'
-import type { CueUpdate, CueType, ServerToClientEvents, ClientToServerEvents, SessionStartedData, SessionRemainingData } from '@/lib/socket/types'
+import type { CueUpdate, CueType, ModeType, ServerToClientEvents, ClientToServerEvents, SessionStartedData, SessionRemainingData } from '@/lib/socket/types'
 
 type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>
 
@@ -10,6 +10,8 @@ interface UseSocketReturn {
   isConnected: boolean
   isHumeConnected: boolean
   currentCue: CueType
+  mode: ModeType
+  pendingMode: ModeType | null
   cooldownRemaining: number
   error: string | null
   sessionTimeoutAt: number | null
@@ -21,6 +23,7 @@ interface UseSocketReturn {
   notifyUnmuted: () => void
   sendAudioChunk: (base64Audio: string) => void
   resetSessionTimeout: () => void
+  setMode: (mode: ModeType) => Promise<boolean>
 }
 
 /**
@@ -30,6 +33,8 @@ export function useSocket(): UseSocketReturn {
   const [isConnected, setIsConnected] = useState(false)
   const [isHumeConnected, setIsHumeConnected] = useState(false)
   const [currentCue, setCurrentCue] = useState<CueType>('NEUTRAL')
+  const [mode, setModeState] = useState<ModeType>('demo')
+  const [pendingMode, setPendingMode] = useState<ModeType | null>(null)
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [sessionTimeoutAt, setSessionTimeoutAt] = useState<number | null>(null)
@@ -39,6 +44,11 @@ export function useSocket(): UseSocketReturn {
   const socketRef = useRef<TypedClientSocket | null>(null)
   const initializingRef = useRef(false)
   const audioChunkCountRef = useRef(0)
+  const modeRequestRef = useRef<{
+    mode: ModeType
+    resolve: (ok: boolean) => void
+    timer: NodeJS.Timeout | null
+  } | null>(null)
 
   // Initialize socket connection
   useEffect(() => {
@@ -112,6 +122,32 @@ export function useSocket(): UseSocketReturn {
           setError(data.message)
         })
 
+        // Mode switching events
+        socket.on('mode-set', (data) => {
+          console.log('[useSocket] 🎛️ Mode set:', data.mode)
+          setModeState(data.mode)
+          setPendingMode(null)
+          if (modeRequestRef.current && modeRequestRef.current.mode === data.mode) {
+            if (modeRequestRef.current.timer) {
+              clearTimeout(modeRequestRef.current.timer)
+            }
+            modeRequestRef.current.resolve(true)
+            modeRequestRef.current = null
+          }
+        })
+
+        socket.on('mode-error', (data) => {
+          console.warn('[useSocket] ⚠️ Mode error:', data.message)
+          setPendingMode(null)
+          if (modeRequestRef.current) {
+            if (modeRequestRef.current.timer) {
+              clearTimeout(modeRequestRef.current.timer)
+            }
+            modeRequestRef.current.resolve(false)
+            modeRequestRef.current = null
+          }
+        })
+
         // Session timing events
         socket.on('session-started', (data: SessionStartedData) => {
           console.log('[useSocket] ⏱️ Session started, timeout at:', new Date(data.timeoutAt).toISOString())
@@ -153,6 +189,9 @@ export function useSocket(): UseSocketReturn {
       if (socketRef.current) {
         socketRef.current.disconnect()
         socketRef.current = null
+      }
+      if (modeRequestRef.current?.timer) {
+        clearTimeout(modeRequestRef.current.timer)
       }
     }
   }, [])
@@ -205,6 +244,39 @@ export function useSocket(): UseSocketReturn {
     setSessionRemainingMs(null)
   }, [])
 
+  // Request mode switch and wait for confirmation
+  const setMode = useCallback((requestedMode: ModeType) => {
+    return new Promise<boolean>((resolve) => {
+      if (!socketRef.current?.connected) {
+        console.error('[useSocket] ❌ Cannot set mode - not connected')
+        resolve(false)
+        return
+      }
+
+      if (modeRequestRef.current?.timer) {
+        clearTimeout(modeRequestRef.current.timer)
+      }
+
+      setPendingMode(requestedMode)
+      socketRef.current.emit('set-mode', { mode: requestedMode })
+
+      const timer = setTimeout(() => {
+        if (modeRequestRef.current?.mode === requestedMode) {
+          console.warn('[useSocket] ⏱️ Mode set timed out')
+          setPendingMode(null)
+          modeRequestRef.current?.resolve(false)
+          modeRequestRef.current = null
+        }
+      }, 2000)
+
+      modeRequestRef.current = {
+        mode: requestedMode,
+        resolve,
+        timer,
+      }
+    })
+  }, [])
+
   // Send audio chunk
   const sendAudioChunk = useCallback((base64Audio: string) => {
     if (socketRef.current?.connected) {
@@ -221,6 +293,8 @@ export function useSocket(): UseSocketReturn {
     isConnected,
     isHumeConnected,
     currentCue,
+    mode,
+    pendingMode,
     cooldownRemaining,
     error,
     sessionTimeoutAt,
@@ -232,5 +306,6 @@ export function useSocket(): UseSocketReturn {
     notifyUnmuted,
     sendAudioChunk,
     resetSessionTimeout,
+    setMode,
   }
 }

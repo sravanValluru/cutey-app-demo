@@ -1,7 +1,7 @@
-import type { TypedSocketIOServer, TypedSocket, CueUpdate } from './types'
+import type { TypedSocketIOServer, TypedSocket, CueUpdate, ModeType } from './types'
 import { createHumeConnection, HumeConnection } from '@/lib/hume/connection'
 import type { ProsodyPrediction } from '@/lib/hume/types'
-import { cleanupSession as cleanupEngineSession } from '@/lib/empathy/engine'
+import { cleanupSession as cleanupEngineSession, setSessionMode } from '@/lib/empathy/engine'
 
 // Get max session time from env (default 5 minutes)
 const MAX_SESSION_TIME_MIN = parseInt(process.env.NEXT_PUBLIC_MAX_SESSION_TIME_MIN || '5', 10)
@@ -17,6 +17,7 @@ interface SessionState {
   timeoutTimer: NodeJS.Timeout | null
   elapsedActiveMs: number
   isMuted: boolean
+  mode: ModeType
 }
 
 const sessions = new Map<string, SessionState>()
@@ -39,6 +40,7 @@ export function setupHandlers(io: TypedSocketIOServer): void {
       timeoutTimer: null,
       elapsedActiveMs: 0,
       isMuted: false,
+      mode: 'demo',
     })
 
     console.log(`[handlers] ✅ Client connected: ${socket.id}, session: ${sessionId}`)
@@ -134,6 +136,9 @@ export function setupHandlers(io: TypedSocketIOServer): void {
       session.elapsedActiveMs = 0
       session.isMuted = false
 
+      // Initialize engine state and mode
+      setSessionMode(sessionId, session.mode)
+
       const remainingMs = startSessionTimer(session)
 
       // Emit session-started with timing info
@@ -177,6 +182,27 @@ export function setupHandlers(io: TypedSocketIOServer): void {
         console.error(`[handlers] ❌ Failed to create Hume connection - check HUME_API_KEY`)
         socket.emit('error', { message: 'Failed to create Hume.ai connection - API key may be missing' })
       }
+    })
+
+    // Handle mode switching
+    socket.on('set-mode', (data: { mode?: ModeType }) => {
+      const session = sessions.get(sessionId)
+      if (!session) {
+        console.error(`[handlers] ❌ Session ${sessionId} not found for set-mode`)
+        socket.emit('mode-error', { message: 'Session not found' })
+        return
+      }
+
+      const mode = data?.mode
+      if (mode !== 'demo' && mode !== 'normal') {
+        console.warn(`[handlers] ⚠️ Invalid mode requested for session ${sessionId}: ${String(mode)}`)
+        socket.emit('mode-error', { message: 'Invalid mode' })
+        return
+      }
+
+      session.mode = mode
+      setSessionMode(sessionId, mode)
+      socket.emit('mode-set', { mode })
     })
 
     // Handle mute - pause session timer

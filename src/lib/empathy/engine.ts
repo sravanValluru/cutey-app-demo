@@ -12,13 +12,13 @@
  */
 
 import type { ProsodyPrediction, EmotionScore } from '@/lib/hume/types'
-import type { CueType, CueUpdate } from '@/lib/socket/types'
+import type { CueType, CueUpdate, ModeType } from '@/lib/socket/types'
 
 // ============================================================================
 // CONFIGURATION - v2 (Production-ready thresholds)
 // ============================================================================
 
-const CONFIG = {
+const BASE_CONFIG = {
   // Processing tick interval (ms)
   TICK_INTERVAL_MS: 1000,
   
@@ -31,24 +31,6 @@ const CONFIG = {
   // Minimum audio duration to process (ms)
   MIN_AUDIO_DURATION_MS: 1000,
   
-  // ON thresholds (index must exceed to start persistence)
-  GROUND_ON: 0.70,
-  VALIDATE_ON: 0.60,
-  REFRAME_ON: 0.60,
-  
-  // OFF thresholds (hysteresis - index must drop below to decay)
-  GROUND_OFF: 0.55,
-  VALIDATE_OFF: 0.45,
-  REFRAME_OFF: 0.48,
-  
-  // Persistence requirements (seconds of sustained threshold)
-  GROUND_PERSIST: 2.0,
-  VALIDATE_PERSIST: 1.0,
-  REFRAME_PERSIST: 5.0,
-  
-  // Cooldown after showing any cue (seconds)
-  COOLDOWN_SEC: 20,
-  
   // Emergency override threshold (immediate GROUND)
   EMERGENCY_TENSION_THRESHOLD: 0.82,
   EMERGENCY_DURATION_SEC: 2.0,
@@ -56,6 +38,53 @@ const CONFIG = {
   // Dominance threshold for GROUND (T must exceed D by this amount)
   GROUND_DOMINANCE_THRESHOLD: 0.10,
 } as const
+
+type Thresholds = {
+  GROUND_ON: number
+  GROUND_OFF: number
+  VALIDATE_ON: number
+  VALIDATE_OFF: number
+  REFRAME_ON: number
+  REFRAME_OFF: number
+  GROUND_PERSIST: number
+  VALIDATE_PERSIST: number
+  REFRAME_PERSIST: number
+  COOLDOWN_SEC: number
+}
+
+const NORMAL_THRESHOLDS: Thresholds = {
+  // ON thresholds (index must exceed to start persistence)
+  GROUND_ON: 0.70,
+  VALIDATE_ON: 0.60,
+  REFRAME_ON: 0.60,
+  // OFF thresholds (hysteresis - index must drop below to decay)
+  GROUND_OFF: 0.55,
+  VALIDATE_OFF: 0.45,
+  REFRAME_OFF: 0.48,
+  // Persistence requirements (seconds of sustained threshold)
+  GROUND_PERSIST: 2.0,
+  VALIDATE_PERSIST: 1.0,
+  REFRAME_PERSIST: 5.0,
+  // Cooldown after showing any cue (seconds)
+  COOLDOWN_SEC: 20,
+}
+
+const DEMO_THRESHOLDS: Thresholds = {
+  GROUND_ON: 0.25,
+  GROUND_OFF: 0.18,
+  VALIDATE_ON: 0.30,
+  VALIDATE_OFF: 0.20,
+  REFRAME_ON: 0.55,
+  REFRAME_OFF: 0.40,
+  GROUND_PERSIST: 1.5,
+  VALIDATE_PERSIST: 1.0,
+  REFRAME_PERSIST: 2.5,
+  COOLDOWN_SEC: 10,
+}
+
+function getThresholds(mode: ModeType): Thresholds {
+  return mode === 'demo' ? DEMO_THRESHOLDS : NORMAL_THRESHOLDS
+}
 
 // ============================================================================
 // EMOTION MAPPINGS
@@ -94,6 +123,7 @@ interface PersistenceState {
 
 interface EngineState {
   currentCue: CueType
+  mode: ModeType
   indexHistory: IndexHistory
   smoothedIndices: {
     tension: number
@@ -120,6 +150,7 @@ function getOrCreateState(sessionId: string): EngineState {
   if (!state) {
     state = {
       currentCue: 'NEUTRAL',
+      mode: 'demo',
       indexHistory: {
         tension: [],
         distress: [],
@@ -146,6 +177,7 @@ function getOrCreateState(sessionId: string): EngineState {
     }
     sessionStates.set(sessionId, state)
     console.log(`[Engine] 🆕 Created new state for session ${sessionId}`)
+    console.log(`[Engine] Mode initialized: DEMO`)
   }
   
   return state
@@ -154,6 +186,15 @@ function getOrCreateState(sessionId: string): EngineState {
 export function cleanupSession(sessionId: string): void {
   sessionStates.delete(sessionId)
   console.log(`[Engine] 🧹 Cleaned up session ${sessionId}`)
+}
+
+export function setSessionMode(sessionId: string, mode: ModeType): void {
+  const state = getOrCreateState(sessionId)
+  if (state.mode === mode) {
+    return
+  }
+  state.mode = mode
+  console.log(`[Engine] Mode switched to: ${mode.toUpperCase()}`)
 }
 
 // ============================================================================
@@ -207,14 +248,14 @@ function smoothValue(
   const delta = Math.abs(rawValue - currentSmoothed)
   
   // Anti-spike clamping: reduce sudden jumps
-  if (delta > CONFIG.SPIKE_CLAMP_THRESHOLD && history.length > 0) {
+  if (delta > BASE_CONFIG.SPIKE_CLAMP_THRESHOLD && history.length > 0) {
     value = currentSmoothed + (rawValue - currentSmoothed) * 0.5
   }
   
   const newHistory = [...history, value]
   
   // Keep only the last N samples (not seconds)
-  while (newHistory.length > CONFIG.SMOOTHING_WINDOW_SAMPLES) {
+  while (newHistory.length > BASE_CONFIG.SMOOTHING_WINDOW_SAMPLES) {
     newHistory.shift()
   }
   
@@ -232,39 +273,40 @@ function updatePersistence(state: EngineState, tickDeltaSec: number): void {
   const T = smoothedIndices.tension
   const D = smoothedIndices.distress
   const R = smoothedIndices.regulation
+  const thresholds = getThresholds(state.mode)
   
   // GROUND persistence
-  if (T >= CONFIG.GROUND_ON) {
+  if (T >= thresholds.GROUND_ON) {
     persistence.groundAboveThreshold += tickDeltaSec
     persistence.groundBelowThreshold = 0
-  } else if (T < CONFIG.GROUND_OFF) {
+  } else if (T < thresholds.GROUND_OFF) {
     persistence.groundBelowThreshold += tickDeltaSec
     persistence.groundAboveThreshold = 0
   }
   
   // VALIDATE persistence (no dependency on T anymore)
-  if (D >= CONFIG.VALIDATE_ON) {
+  if (D >= thresholds.VALIDATE_ON) {
     persistence.validateAboveThreshold += tickDeltaSec
     persistence.validateBelowThreshold = 0
-  } else if (D < CONFIG.VALIDATE_OFF) {
+  } else if (D < thresholds.VALIDATE_OFF) {
     persistence.validateBelowThreshold += tickDeltaSec
     persistence.validateAboveThreshold = 0
   }
   
   // REFRAME persistence (still requires low T and D)
-  if (R >= CONFIG.REFRAME_ON && T < CONFIG.GROUND_OFF && D < CONFIG.VALIDATE_OFF) {
+  if (R >= thresholds.REFRAME_ON && T < thresholds.GROUND_OFF && D < thresholds.VALIDATE_OFF) {
     persistence.reframeAboveThreshold += tickDeltaSec
     persistence.reframeBelowThreshold = 0
-  } else if (R < CONFIG.REFRAME_OFF) {
+  } else if (R < thresholds.REFRAME_OFF) {
     persistence.reframeBelowThreshold += tickDeltaSec
     persistence.reframeAboveThreshold = 0
   }
 }
 
 function checkEmergencyOverride(state: EngineState, tickDeltaSec: number): boolean {
-  if (state.smoothedIndices.tension >= CONFIG.EMERGENCY_TENSION_THRESHOLD) {
+  if (state.smoothedIndices.tension >= BASE_CONFIG.EMERGENCY_TENSION_THRESHOLD) {
     state.emergencyTensionDuration += tickDeltaSec
-    if (state.emergencyTensionDuration >= CONFIG.EMERGENCY_DURATION_SEC) {
+    if (state.emergencyTensionDuration >= BASE_CONFIG.EMERGENCY_DURATION_SEC) {
       return true
     }
   } else {
@@ -278,6 +320,7 @@ function determineCue(state: EngineState): CueType {
   const T = smoothedIndices.tension
   const D = smoothedIndices.distress
   const R = smoothedIndices.regulation
+  const thresholds = getThresholds(state.mode)
   
   // Calculate dominance: positive means tension dominates, negative means distress dominates
   const dominance = T - D
@@ -285,9 +328,9 @@ function determineCue(state: EngineState): CueType {
   // Priority 1: GROUND (requires tension to DOMINATE distress)
   // This prevents GROUND from firing when distress is actually higher
   if (
-    T >= CONFIG.GROUND_ON &&
-    persistence.groundAboveThreshold >= CONFIG.GROUND_PERSIST &&
-    dominance >= CONFIG.GROUND_DOMINANCE_THRESHOLD
+    T >= thresholds.GROUND_ON &&
+    persistence.groundAboveThreshold >= thresholds.GROUND_PERSIST &&
+    dominance >= BASE_CONFIG.GROUND_DOMINANCE_THRESHOLD
   ) {
     return 'GROUND'
   }
@@ -295,30 +338,30 @@ function determineCue(state: EngineState): CueType {
   // Priority 2: VALIDATE (NO LONGER blocked by high T)
   // VALIDATE fires when distress is high and sustained
   if (
-    D >= CONFIG.VALIDATE_ON &&
-    persistence.validateAboveThreshold >= CONFIG.VALIDATE_PERSIST
+    D >= thresholds.VALIDATE_ON &&
+    persistence.validateAboveThreshold >= thresholds.VALIDATE_PERSIST
   ) {
     return 'VALIDATE'
   }
   
   // Priority 3: REFRAME (requires calm state - low T and D)
   if (
-    R >= CONFIG.REFRAME_ON &&
-    persistence.reframeAboveThreshold >= CONFIG.REFRAME_PERSIST &&
-    T < CONFIG.GROUND_OFF &&
-    D < CONFIG.VALIDATE_OFF
+    R >= thresholds.REFRAME_ON &&
+    persistence.reframeAboveThreshold >= thresholds.REFRAME_PERSIST &&
+    T < thresholds.GROUND_OFF &&
+    D < thresholds.VALIDATE_OFF
   ) {
     return 'REFRAME'
   }
   
   // Decay to NEUTRAL when below OFF thresholds for required duration
-  if (currentCue === 'GROUND' && persistence.groundBelowThreshold >= CONFIG.GROUND_PERSIST) {
+  if (currentCue === 'GROUND' && persistence.groundBelowThreshold >= thresholds.GROUND_PERSIST) {
     return 'NEUTRAL'
   }
-  if (currentCue === 'VALIDATE' && persistence.validateBelowThreshold >= CONFIG.VALIDATE_PERSIST) {
+  if (currentCue === 'VALIDATE' && persistence.validateBelowThreshold >= thresholds.VALIDATE_PERSIST) {
     return 'NEUTRAL'
   }
-  if (currentCue === 'REFRAME' && persistence.reframeBelowThreshold >= CONFIG.REFRAME_PERSIST) {
+  if (currentCue === 'REFRAME' && persistence.reframeBelowThreshold >= thresholds.REFRAME_PERSIST) {
     return 'NEUTRAL'
   }
   
@@ -337,7 +380,8 @@ function getCooldownRemaining(state: EngineState): number {
 }
 
 function startCooldown(state: EngineState): void {
-  state.cooldownEndTime = Date.now() + CONFIG.COOLDOWN_SEC * 1000
+  const thresholds = getThresholds(state.mode)
+  state.cooldownEndTime = Date.now() + thresholds.COOLDOWN_SEC * 1000
 }
 
 // ============================================================================
@@ -349,6 +393,7 @@ export function processHumeResult(
   predictions: ProsodyPrediction[]
 ): CueUpdate | null {
   const state = getOrCreateState(sessionId)
+  const thresholds = getThresholds(state.mode)
   const now = Date.now()
   state.processCount++
   
@@ -366,8 +411,8 @@ export function processHumeResult(
   const tickDeltaSec = Math.max(0.5, Math.min(durationSec, 5))
   state.lastTickTime = now
   
-  if (durationMs < CONFIG.MIN_AUDIO_DURATION_MS) {
-    console.log(`[Engine] ⏱️ Skipping short segment: ${durationMs.toFixed(0)}ms < ${CONFIG.MIN_AUDIO_DURATION_MS}ms`)
+  if (durationMs < BASE_CONFIG.MIN_AUDIO_DURATION_MS) {
+    console.log(`[Engine] ⏱️ Skipping short segment: ${durationMs.toFixed(0)}ms < ${BASE_CONFIG.MIN_AUDIO_DURATION_MS}ms`)
     return {
       cue: state.currentCue,
       cooldown_remaining_sec: getCooldownRemaining(state),
@@ -409,23 +454,23 @@ export function processHumeResult(
   console.log(`[Engine]    TENSION   (T): raw=${rawTension.toFixed(4)} → smoothed=${tensionResult.smoothed.toFixed(4)}`)
   console.log(`[Engine]    DISTRESS  (D): raw=${rawDistress.toFixed(4)} → smoothed=${distressResult.smoothed.toFixed(4)}`)
   console.log(`[Engine]    REGULATION(R): raw=${rawRegulation.toFixed(4)} → smoothed=${regulationResult.smoothed.toFixed(4)}`)
-  console.log(`[Engine]    DOMINANCE (T-D): ${dominance.toFixed(4)} (GROUND requires >= ${CONFIG.GROUND_DOMINANCE_THRESHOLD})`)
+  console.log(`[Engine]    DOMINANCE (T-D): ${dominance.toFixed(4)} (GROUND requires >= ${BASE_CONFIG.GROUND_DOMINANCE_THRESHOLD})`)
   
   // Log thresholds comparison
   console.log(`[Engine] 🎚️ THRESHOLD COMPARISON:`)
-  const tMeetsGround = tensionResult.smoothed >= CONFIG.GROUND_ON
-  const dMeetsValidate = distressResult.smoothed >= CONFIG.VALIDATE_ON
-  const rMeetsReframe = regulationResult.smoothed >= CONFIG.REFRAME_ON
-  const dominanceMet = dominance >= CONFIG.GROUND_DOMINANCE_THRESHOLD
-  console.log(`[Engine]    GROUND:   T(${tensionResult.smoothed.toFixed(3)}) >= ${CONFIG.GROUND_ON}? ${tMeetsGround ? '✅ YES' : '❌ NO'} | dominance(${dominance.toFixed(3)}) >= ${CONFIG.GROUND_DOMINANCE_THRESHOLD}? ${dominanceMet ? '✅ YES' : '❌ NO'}`)
-  console.log(`[Engine]    VALIDATE: D(${distressResult.smoothed.toFixed(3)}) >= ${CONFIG.VALIDATE_ON}? ${dMeetsValidate ? '✅ YES' : '❌ NO'}`)
-  console.log(`[Engine]    REFRAME:  R(${regulationResult.smoothed.toFixed(3)}) >= ${CONFIG.REFRAME_ON}? ${rMeetsReframe ? '✅ YES' : '❌ NO'}`)
+  const tMeetsGround = tensionResult.smoothed >= thresholds.GROUND_ON
+  const dMeetsValidate = distressResult.smoothed >= thresholds.VALIDATE_ON
+  const rMeetsReframe = regulationResult.smoothed >= thresholds.REFRAME_ON
+  const dominanceMet = dominance >= BASE_CONFIG.GROUND_DOMINANCE_THRESHOLD
+  console.log(`[Engine]    GROUND:   T(${tensionResult.smoothed.toFixed(3)}) >= ${thresholds.GROUND_ON}? ${tMeetsGround ? '✅ YES' : '❌ NO'} | dominance(${dominance.toFixed(3)}) >= ${BASE_CONFIG.GROUND_DOMINANCE_THRESHOLD}? ${dominanceMet ? '✅ YES' : '❌ NO'}`)
+  console.log(`[Engine]    VALIDATE: D(${distressResult.smoothed.toFixed(3)}) >= ${thresholds.VALIDATE_ON}? ${dMeetsValidate ? '✅ YES' : '❌ NO'}`)
+  console.log(`[Engine]    REFRAME:  R(${regulationResult.smoothed.toFixed(3)}) >= ${thresholds.REFRAME_ON}? ${rMeetsReframe ? '✅ YES' : '❌ NO'}`)
   
   // Log persistence state BEFORE update
   console.log(`[Engine] ⏱️ PERSISTENCE (before update, will add +${tickDeltaSec.toFixed(2)}s if threshold met):`)
-  console.log(`[Engine]    GROUND   above: ${state.persistence.groundAboveThreshold.toFixed(2)}s (need ${CONFIG.GROUND_PERSIST}s)`)
-  console.log(`[Engine]    VALIDATE above: ${state.persistence.validateAboveThreshold.toFixed(2)}s (need ${CONFIG.VALIDATE_PERSIST}s)`)
-  console.log(`[Engine]    REFRAME  above: ${state.persistence.reframeAboveThreshold.toFixed(2)}s (need ${CONFIG.REFRAME_PERSIST}s)`)
+  console.log(`[Engine]    GROUND   above: ${state.persistence.groundAboveThreshold.toFixed(2)}s (need ${thresholds.GROUND_PERSIST}s)`)
+  console.log(`[Engine]    VALIDATE above: ${state.persistence.validateAboveThreshold.toFixed(2)}s (need ${thresholds.VALIDATE_PERSIST}s)`)
+  console.log(`[Engine]    REFRAME  above: ${state.persistence.reframeAboveThreshold.toFixed(2)}s (need ${thresholds.REFRAME_PERSIST}s)`)
   
   // Update persistence counters
   updatePersistence(state, tickDeltaSec)
@@ -438,7 +483,7 @@ export function processHumeResult(
   
   // Check for emergency override
   const isEmergency = checkEmergencyOverride(state, tickDeltaSec)
-  console.log(`[Engine] 🚨 EMERGENCY CHECK: T(${tensionResult.smoothed.toFixed(3)}) >= ${CONFIG.EMERGENCY_TENSION_THRESHOLD}? emergencyDuration=${state.emergencyTensionDuration.toFixed(2)}s, triggered=${isEmergency ? 'YES' : 'NO'}`)
+  console.log(`[Engine] 🚨 EMERGENCY CHECK: T(${tensionResult.smoothed.toFixed(3)}) >= ${BASE_CONFIG.EMERGENCY_TENSION_THRESHOLD}? emergencyDuration=${state.emergencyTensionDuration.toFixed(2)}s, triggered=${isEmergency ? 'YES' : 'NO'}`)
   
   // Check cooldown
   const inCooldown = isInCooldown(state)
@@ -459,11 +504,11 @@ export function processHumeResult(
     newCue = determineCue(state)
     // Explain why
     if (newCue === 'GROUND') {
-      cueReason = `T(${tensionResult.smoothed.toFixed(3)})>=${CONFIG.GROUND_ON} AND persist(${state.persistence.groundAboveThreshold.toFixed(1)}s)>=${CONFIG.GROUND_PERSIST}s AND dominance(${dominance.toFixed(3)})>=${CONFIG.GROUND_DOMINANCE_THRESHOLD}`
+      cueReason = `T(${tensionResult.smoothed.toFixed(3)})>=${thresholds.GROUND_ON} AND persist(${state.persistence.groundAboveThreshold.toFixed(1)}s)>=${thresholds.GROUND_PERSIST}s AND dominance(${dominance.toFixed(3)})>=${BASE_CONFIG.GROUND_DOMINANCE_THRESHOLD}`
     } else if (newCue === 'VALIDATE') {
-      cueReason = `D(${distressResult.smoothed.toFixed(3)})>=${CONFIG.VALIDATE_ON} AND persist(${state.persistence.validateAboveThreshold.toFixed(1)}s)>=${CONFIG.VALIDATE_PERSIST}s`
+      cueReason = `D(${distressResult.smoothed.toFixed(3)})>=${thresholds.VALIDATE_ON} AND persist(${state.persistence.validateAboveThreshold.toFixed(1)}s)>=${thresholds.VALIDATE_PERSIST}s`
     } else if (newCue === 'REFRAME') {
-      cueReason = `R(${regulationResult.smoothed.toFixed(3)})>=${CONFIG.REFRAME_ON} AND persist(${state.persistence.reframeAboveThreshold.toFixed(1)}s)>=${CONFIG.REFRAME_PERSIST}s AND T<${CONFIG.GROUND_OFF} AND D<${CONFIG.VALIDATE_OFF}`
+      cueReason = `R(${regulationResult.smoothed.toFixed(3)})>=${thresholds.REFRAME_ON} AND persist(${state.persistence.reframeAboveThreshold.toFixed(1)}s)>=${thresholds.REFRAME_PERSIST}s AND T<${thresholds.GROUND_OFF} AND D<${thresholds.VALIDATE_OFF}`
     } else {
       cueReason = 'No conditions met OR decay to NEUTRAL'
     }
