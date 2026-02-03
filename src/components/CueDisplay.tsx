@@ -11,6 +11,8 @@ interface CueDisplayProps {
   onToggle?: () => void
   isConnected?: boolean
   isPermissionGranted?: boolean | null
+  remainingTime?: string | null
+  isTimeWarning?: boolean
 }
 
 /**
@@ -25,6 +27,8 @@ export function CueDisplay({
   onToggle,
   isConnected = true,
   isPermissionGranted = true,
+  remainingTime = null,
+  isTimeWarning = false,
 }: CueDisplayProps) {
   const isActiveCue = cue !== 'NEUTRAL'
   const isInCooldown = cooldownRemaining > 0
@@ -192,6 +196,22 @@ export function CueDisplay({
       >
         {getSubtext()}
       </div>
+
+      {/* Session Timer - Only show when listening and has remaining time */}
+      {isListening && remainingTime && (
+        <div 
+          className={`
+            text-[0.9rem] font-medium py-2 px-4 rounded-full transition-all duration-300
+            ${isTimeWarning ? 'animate-pulse' : ''}
+          `}
+          style={{
+            color: isTimeWarning ? colors.amber : colors.charcoalLight,
+            background: isTimeWarning ? 'rgba(212, 165, 116, 0.15)' : 'transparent',
+          }}
+        >
+          {remainingTime} remaining
+        </div>
+      )}
 
       {/* Cue Label - Only show when active cue and not muted */}
       {isActiveCue && isActiveAndListening && (

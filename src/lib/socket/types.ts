@@ -10,16 +10,31 @@ export interface CueUpdate {
   cooldown_remaining_sec: number
 }
 
+// Session timing data
+export interface SessionStartedData {
+  timeoutAt: number // Unix timestamp when session will timeout
+  maxDurationMs: number // Max duration in milliseconds
+}
+
+export interface SessionRemainingData {
+  remainingMs: number // Remaining time in milliseconds
+}
+
 // Socket event types
 export interface ServerToClientEvents {
   'cue-update': (data: CueUpdate) => void
   'connection-status': (data: { connected: boolean; humeConnected: boolean }) => void
+  'session-started': (data: SessionStartedData) => void
+  'session-remaining': (data: SessionRemainingData) => void
+  'session-timeout': () => void
   'error': (data: { message: string }) => void
 }
 
 export interface ClientToServerEvents {
   'start-listening': () => void
   'stop-listening': () => void
+  'mute-session': () => void
+  'unmute-session': () => void
   'audio-chunk': (data: string) => void // base64 encoded audio
 }
 

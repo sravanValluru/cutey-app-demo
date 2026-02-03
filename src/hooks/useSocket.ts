@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { io, Socket } from 'socket.io-client'
-import type { CueUpdate, CueType, ServerToClientEvents, ClientToServerEvents } from '@/lib/socket/types'
+import type { CueUpdate, CueType, ServerToClientEvents, ClientToServerEvents, SessionStartedData, SessionRemainingData } from '@/lib/socket/types'
 
 type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>
 
@@ -12,9 +12,15 @@ interface UseSocketReturn {
   currentCue: CueType
   cooldownRemaining: number
   error: string | null
+  sessionTimeoutAt: number | null
+  sessionRemainingMs: number | null
+  hasSessionTimedOut: boolean
   startListening: () => void
   stopListening: () => void
+  notifyMuted: () => void
+  notifyUnmuted: () => void
   sendAudioChunk: (base64Audio: string) => void
+  resetSessionTimeout: () => void
 }
 
 /**
@@ -26,6 +32,9 @@ export function useSocket(): UseSocketReturn {
   const [currentCue, setCurrentCue] = useState<CueType>('NEUTRAL')
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [sessionTimeoutAt, setSessionTimeoutAt] = useState<number | null>(null)
+  const [sessionRemainingMs, setSessionRemainingMs] = useState<number | null>(null)
+  const [hasSessionTimedOut, setHasSessionTimedOut] = useState(false)
   
   const socketRef = useRef<TypedClientSocket | null>(null)
   const initializingRef = useRef(false)
@@ -103,6 +112,33 @@ export function useSocket(): UseSocketReturn {
           setError(data.message)
         })
 
+        // Session timing events
+        socket.on('session-started', (data: SessionStartedData) => {
+          console.log('[useSocket] ⏱️ Session started, timeout at:', new Date(data.timeoutAt).toISOString())
+          setSessionTimeoutAt(data.timeoutAt)
+          setSessionRemainingMs(null)
+          setHasSessionTimedOut(false)
+        })
+
+        socket.on('session-remaining', (data: SessionRemainingData) => {
+          const remainingMs = Math.max(0, data.remainingMs)
+          if (remainingMs === 0) {
+            setSessionTimeoutAt(null)
+            setSessionRemainingMs(0)
+            return
+          }
+          setSessionTimeoutAt(null)
+          setSessionRemainingMs(remainingMs)
+          setHasSessionTimedOut(false)
+        })
+
+        socket.on('session-timeout', () => {
+          console.log('[useSocket] ⏰ Session timed out by server')
+          setSessionTimeoutAt(null)
+          setHasSessionTimedOut(true)
+          setIsHumeConnected(false)
+        })
+
       } catch (err) {
         console.error('[useSocket] ❌ Initialization error:', err)
         setError(err instanceof Error ? err.message : 'Failed to connect')
@@ -142,6 +178,31 @@ export function useSocket(): UseSocketReturn {
       console.log('[useSocket] 📤 Emitting stop-listening event')
       socketRef.current.emit('stop-listening')
     }
+    // Reset session timing state
+    setSessionTimeoutAt(null)
+    setSessionRemainingMs(null)
+  }, [])
+
+  // Notify server that session is muted
+  const notifyMuted = useCallback(() => {
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('mute-session')
+    }
+  }, [])
+
+  // Notify server that session is unmuted
+  const notifyUnmuted = useCallback(() => {
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('unmute-session')
+    }
+  }, [])
+
+  // Reset session timeout state (for starting a new session after timeout)
+  const resetSessionTimeout = useCallback(() => {
+    console.log('[useSocket] 🔄 Resetting session timeout state')
+    setHasSessionTimedOut(false)
+    setSessionTimeoutAt(null)
+    setSessionRemainingMs(null)
   }, [])
 
   // Send audio chunk
@@ -162,8 +223,14 @@ export function useSocket(): UseSocketReturn {
     currentCue,
     cooldownRemaining,
     error,
+    sessionTimeoutAt,
+    sessionRemainingMs,
+    hasSessionTimedOut,
     startListening,
     stopListening,
+    notifyMuted,
+    notifyUnmuted,
     sendAudioChunk,
+    resetSessionTimeout,
   }
 }

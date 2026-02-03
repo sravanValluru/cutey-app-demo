@@ -3,11 +3,20 @@ import { createHumeConnection, HumeConnection } from '@/lib/hume/connection'
 import type { ProsodyPrediction } from '@/lib/hume/types'
 import { cleanupSession as cleanupEngineSession } from '@/lib/empathy/engine'
 
+// Get max session time from env (default 5 minutes)
+const MAX_SESSION_TIME_MIN = parseInt(process.env.NEXT_PUBLIC_MAX_SESSION_TIME_MIN || '5', 10)
+const MAX_SESSION_TIME_MS = MAX_SESSION_TIME_MIN * 60 * 1000
+
 // Store per-session state
 interface SessionState {
   humeConnection: HumeConnection | null
   isListening: boolean
   audioChunksReceived: number
+  startedAt: number | null
+  timeoutAt: number | null
+  timeoutTimer: NodeJS.Timeout | null
+  elapsedActiveMs: number
+  isMuted: boolean
 }
 
 const sessions = new Map<string, SessionState>()
@@ -25,6 +34,11 @@ export function setupHandlers(io: TypedSocketIOServer): void {
       humeConnection: null,
       isListening: false,
       audioChunksReceived: 0,
+      startedAt: null,
+      timeoutAt: null,
+      timeoutTimer: null,
+      elapsedActiveMs: 0,
+      isMuted: false,
     })
 
     console.log(`[handlers] ✅ Client connected: ${socket.id}, session: ${sessionId}`)
@@ -41,6 +55,63 @@ export function setupHandlers(io: TypedSocketIOServer): void {
       cooldown_remaining_sec: 0,
     }
     socket.emit('cue-update', initialCue)
+
+    const getRemainingMs = (session: SessionState) => {
+      const activeElapsed = session.startedAt ? Date.now() - session.startedAt : 0
+      return Math.max(0, MAX_SESSION_TIME_MS - session.elapsedActiveMs - activeElapsed)
+    }
+
+    const clearSessionTimer = (session: SessionState) => {
+      if (session.timeoutTimer) {
+        clearTimeout(session.timeoutTimer)
+        session.timeoutTimer = null
+      }
+      session.timeoutAt = null
+    }
+
+    const startSessionTimer = (session: SessionState) => {
+      const remainingMs = getRemainingMs(session)
+      if (remainingMs <= 0) {
+        return 0
+      }
+      session.timeoutAt = Date.now() + remainingMs
+      session.timeoutTimer = setTimeout(() => {
+        console.log(`[handlers] ⏰ Session ${sessionId} timed out after ${MAX_SESSION_TIME_MIN} minutes`)
+
+        // Emit timeout event to client
+        socket.emit('session-timeout')
+
+        // Stop the session
+        session.isListening = false
+        session.startedAt = null
+        session.elapsedActiveMs = 0
+        session.isMuted = false
+        clearSessionTimer(session)
+
+        // Disconnect Hume
+        if (session.humeConnection) {
+          console.log(`[handlers] 🔌 Disconnecting Hume for timed out session ${sessionId}`)
+          session.humeConnection.disconnect()
+          session.humeConnection = null
+        }
+
+        // Reset engine state
+        cleanupEngineSession(sessionId)
+
+        socket.emit('connection-status', {
+          connected: true,
+          humeConnected: false,
+        })
+
+        // Reset to neutral cue
+        socket.emit('cue-update', {
+          cue: 'NEUTRAL',
+          cooldown_remaining_sec: 0,
+        })
+      }, remainingMs)
+
+      return remainingMs
+    }
 
     // Handle start listening
     socket.on('start-listening', () => {
@@ -59,7 +130,21 @@ export function setupHandlers(io: TypedSocketIOServer): void {
 
       session.isListening = true
       session.audioChunksReceived = 0
-      console.log(`[handlers] 🎯 Session ${sessionId} marked as listening`)
+      session.startedAt = Date.now()
+      session.elapsedActiveMs = 0
+      session.isMuted = false
+
+      const remainingMs = startSessionTimer(session)
+
+      // Emit session-started with timing info
+      if (session.timeoutAt) {
+        socket.emit('session-started', {
+          timeoutAt: session.timeoutAt,
+          maxDurationMs: MAX_SESSION_TIME_MS,
+        })
+      }
+
+      console.log(`[handlers] 🎯 Session ${sessionId} marked as listening (max ${MAX_SESSION_TIME_MIN} min, remaining ${Math.ceil(remainingMs / 1000)}s)`)
 
       // Create Hume connection
       console.log(`[handlers] 🔗 Creating Hume connection for session: ${sessionId}`)
@@ -94,6 +179,55 @@ export function setupHandlers(io: TypedSocketIOServer): void {
       }
     })
 
+    // Handle mute - pause session timer
+    socket.on('mute-session', () => {
+      const session = sessions.get(sessionId)
+      if (!session) {
+        console.error(`[handlers] ❌ Session ${sessionId} not found for mute`)
+        return
+      }
+      if (!session.isListening || session.isMuted) {
+        return
+      }
+
+      if (session.startedAt) {
+        session.elapsedActiveMs += Date.now() - session.startedAt
+        session.startedAt = null
+      }
+      session.isMuted = true
+      clearSessionTimer(session)
+
+      const remainingMs = getRemainingMs(session)
+      socket.emit('session-remaining', { remainingMs })
+      console.log(`[handlers] 🔇 Session ${sessionId} muted, remaining ${Math.ceil(remainingMs / 1000)}s`)
+    })
+
+    // Handle unmute - resume session timer
+    socket.on('unmute-session', () => {
+      const session = sessions.get(sessionId)
+      if (!session) {
+        console.error(`[handlers] ❌ Session ${sessionId} not found for unmute`)
+        return
+      }
+      if (!session.isListening || !session.isMuted) {
+        return
+      }
+
+      session.startedAt = Date.now()
+      session.isMuted = false
+
+      const remainingMs = startSessionTimer(session)
+      if (session.timeoutAt) {
+        socket.emit('session-started', {
+          timeoutAt: session.timeoutAt,
+          maxDurationMs: MAX_SESSION_TIME_MS,
+        })
+      } else {
+        socket.emit('session-remaining', { remainingMs })
+      }
+      console.log(`[handlers] 🔊 Session ${sessionId} unmuted, remaining ${Math.ceil(remainingMs / 1000)}s`)
+    })
+
     // Handle stop listening
     socket.on('stop-listening', () => {
       console.log(`[handlers] ⏹️ stop-listening received for session: ${sessionId}`)
@@ -106,6 +240,13 @@ export function setupHandlers(io: TypedSocketIOServer): void {
 
       console.log(`[handlers] 📊 Session ${sessionId} stats: ${session.audioChunksReceived} audio chunks received`)
       session.isListening = false
+      session.startedAt = null
+      session.elapsedActiveMs = 0
+      session.isMuted = false
+
+      // Clear timeout timer
+      clearSessionTimer(session)
+      console.log(`[handlers] ⏰ Cleared timeout timer for session ${sessionId}`)
 
       // Disconnect Hume
       if (session.humeConnection) {
@@ -143,9 +284,21 @@ export function setupHandlers(io: TypedSocketIOServer): void {
         console.warn(`[handlers] ⚠️ Received audio chunk but session ${sessionId} is not listening`)
         return
       }
+
+      if (session.isMuted) {
+        console.warn(`[handlers] ⚠️ Received audio chunk but session ${sessionId} is muted`)
+        return
+      }
       
       if (!session.humeConnection) {
         console.warn(`[handlers] ⚠️ Received audio chunk but no Hume connection for session ${sessionId}`)
+        return
+      }
+      
+      // Check if session has exceeded time limit (extra safety check)
+      const activeElapsed = session.startedAt ? Date.now() - session.startedAt : 0
+      if (session.elapsedActiveMs + activeElapsed >= MAX_SESSION_TIME_MS) {
+        console.warn(`[handlers] ⚠️ Rejecting audio chunk - session ${sessionId} has exceeded time limit`)
         return
       }
 
@@ -168,6 +321,10 @@ export function setupHandlers(io: TypedSocketIOServer): void {
       const session = sessions.get(sessionId)
       if (session) {
         console.log(`[handlers] 📊 Final session ${sessionId} stats: ${session.audioChunksReceived} audio chunks received`)
+        clearSessionTimer(session)
+        session.startedAt = null
+        session.elapsedActiveMs = 0
+        session.isMuted = false
         if (session.humeConnection) {
           session.humeConnection.disconnect()
         }

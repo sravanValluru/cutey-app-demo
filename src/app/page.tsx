@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useState, useRef } from 'react'
 import { useSocket } from '@/hooks/useSocket'
 import { useMicrophone } from '@/hooks/useMicrophone'
+import { useSessionTimer } from '@/hooks/useSessionTimer'
 import { CueDisplay } from '@/components/CueDisplay'
 import { MicButton } from '@/components/MicButton'
 import { ConnectionStatus } from '@/components/ConnectionStatus'
+import { SessionEndedModal } from '@/components/SessionEndedModal'
 
 /**
  * Voice-Empathy Companion - Main Page
@@ -24,9 +26,15 @@ export default function Home() {
     currentCue,
     cooldownRemaining,
     error: socketError,
+    sessionTimeoutAt,
+    sessionRemainingMs,
+    hasSessionTimedOut,
     startListening,
     stopListening,
+    notifyMuted,
+    notifyUnmuted,
     sendAudioChunk,
+    resetSessionTimeout,
   } = useSocket()
 
   // Microphone capture
@@ -44,6 +52,23 @@ export default function Home() {
 
   // Combined error state
   const error = socketError || permissionError
+
+  // Session timer for countdown display
+  const { isWarning, formattedTime } = useSessionTimer(
+    sessionTimeoutAt,
+    sessionRemainingMs,
+    isActive && isRecording,
+    isMuted
+  )
+
+  // Handle server-side timeout - stop recording when server times out
+  useEffect(() => {
+    if (hasSessionTimedOut && isActive) {
+      console.log('[Page] Session timed out by server, stopping recording...')
+      stopRecording()
+      setIsActive(false)
+    }
+  }, [hasSessionTimedOut, isActive, stopRecording])
 
   // Determine background state class based on current state
   const getBackgroundStateClass = () => {
@@ -67,7 +92,13 @@ export default function Home() {
     if (isActive) {
       // Session is active - toggle mute
       console.log('[Page] Toggling mute...')
+      const willMute = !isMuted
       toggleMute()
+      if (willMute) {
+        notifyMuted()
+      } else {
+        notifyUnmuted()
+      }
     } else {
       // Session not active - start it
       isTogglingRef.current = true
@@ -83,7 +114,7 @@ export default function Home() {
         }, 500)
       }
     }
-  }, [isActive, toggleMute, startListening, startRecording])
+  }, [isActive, isMuted, toggleMute, notifyMuted, notifyUnmuted, startListening, startRecording])
 
   // Handle stop button click - fully stop the session
   const handleStopClick = useCallback(() => {
@@ -104,6 +135,12 @@ export default function Home() {
       isTogglingRef.current = false
     }, 500)
   }, [stopListening, stopRecording])
+
+  // Handle starting a new session after timeout
+  const handleStartNewSession = useCallback(() => {
+    console.log('[Page] Starting new session after timeout...')
+    resetSessionTimeout()
+  }, [resetSessionTimeout])
 
   // Cleanup on unmount only
   useEffect(() => {
@@ -137,6 +174,8 @@ export default function Home() {
             onToggle={handleMicCircleClick}
             isConnected={isConnected}
             isPermissionGranted={isPermissionGranted}
+            remainingTime={formattedTime}
+            isTimeWarning={isWarning}
           />
 
           {/* Stop Button - Only visible when recording */}
@@ -160,6 +199,12 @@ export default function Home() {
           </div>
         </div>
       </div>
+
+      {/* Session Ended Modal */}
+      <SessionEndedModal
+        isOpen={hasSessionTimedOut}
+        onStartNew={handleStartNewSession}
+      />
     </main>
   )
 }
