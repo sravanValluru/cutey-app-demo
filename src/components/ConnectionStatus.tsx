@@ -60,7 +60,10 @@ export function ConnectionStatus({
       {/* Error Message */}
       {error && (
         <div className="mt-2 px-5 py-3 glass rounded-xl border border-red-200/50">
-          <p className="text-sm text-red-600 font-light">{error}</p>
+          <p className="text-sm text-red-600 font-light">
+            Something went wrong. Please try again or contact support.
+          </p>
+          <p className="text-sm text-red-600 font-light hidden">{error}</p>
         </div>
       )}
     </div>
